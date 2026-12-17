@@ -1,0 +1,3 @@
+# Script ve kaynak dosyalar her yerde LF kalsın (Colab/WSL bash CRLF ile bozulur).
+* text=auto eol=lf
+*.ipynb text eol=lf

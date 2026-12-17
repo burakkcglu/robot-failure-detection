@@ -1,0 +1,4 @@
+[submodule "third_party/FAIL-Detect"]
+	path = third_party/FAIL-Detect
+	url = https://github.com/CXU-TRI/FAIL-Detect
+	ignore = untracked

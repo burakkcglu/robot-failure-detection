@@ -1,0 +1,30 @@
+# Veri ve çıktılar: Colab'da Google Drive'da, yerelde diskte. Git'e girmez.
+data/
+results/
+
+# Büyük dosyalar
+*.hdf5
+*.zarr.zip
+*.ckpt
+*.pt
+*.npz
+*.tar
+*.tar.gz
+
+# Colab/yerel kurulumun ürettikleri ve ortam önbelleği
+colab/env.sh
+colab/setup.log
+colab/micromamba_create.log
+colab/render_check.png
+faildetect_env*.tar.gz
+wandb/
+
+# Python / Jupyter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Yerel Python ortamı ve belgeler
+.venv/
+.pytest_cache/
+*.pdf

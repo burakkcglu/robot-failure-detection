@@ -1,0 +1,17 @@
+# Seed aralıkları. Her aralık yarı açık: [start, end).
+#
+# Faz 2'de yalnızca pilot aralıkları tanımlı. Diğer split'ler (fit, calib_band, calib_quant,
+# test_id, test_shift) Faz 3'te eklenir ve burada tanımlı aralıklarla kesişmemelidir.
+# Repo kendi test seed'lerini 100000'den başlatıyor (config: test_start_seed=100000,
+# eval_together.py en fazla birkaç bin rollout); bizim aralıklarımız bundan uzak tutulur.
+# Kesişme ve uzaklık kontrolü: configs/splits.py (tests/test_splits.py).
+
+reserved:
+  # Bizim kullanmadığımız, sadece kesişme kontrolü için tutulan aralık.
+  repo_test: [100000, 110000]
+
+splits:
+  # Faz 2: ara checkpoint'lerin seçimi (tarama + daraltma).
+  pilot_select: [500000, 500500]
+  # Faz 2: seçilen checkpoint'in raporlanan başarı oranı (seçimde kullanılmaz).
+  pilot_confirm: [500500, 501000]

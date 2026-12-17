@@ -1,0 +1,19 @@
+# setup.sh, micromamba create sırasında bu dosyayı PIP_CONSTRAINT olarak verir.
+# Amaç: third_party/FAIL-Detect/conda_environment.yaml'a dokunmadan, yaml'ın pip
+# bölümündeki sürümü sabitlenmemiş geçişli bağımlılıkları Python 3.9 için hazır
+# wheel'i olan sürümlere sabitlemek.
+
+# mujoco (yeni MuJoCo Python bağlamaları):
+# - dm-control==1.0.9 "mujoco>=2.3.1.post1" istiyor, üst sınır yok (Colab'daki pip
+#   çıktısıyla doğrulandı). pip en yeni mujoco'yu seçiyor; Python 3.9 wheel'i
+#   olmadığı için kaynaktan derlemeye düşüyor ve Colab'da (Ubuntu 24.04) başarısız
+#   oluyordu: "ERROR: Failed building wheel for mujoco".
+# - dm-control FAIL-Detect'te yalnızca Kitchen ortamında import ediliyor
+#   (diffusion_policy/env/kitchen/...). Can ve Square bunu kullanmıyor, bu yüzden
+#   tam sürüm bizim için önemli değil; önemli olan kurulumun kırılmaması.
+# - Üst sınır <2.4: dm-control 1.0.9'un dönemine yakın kalmak için.
+# - setup.sh ayrıca PIP_ONLY_BINARY=mujoco verir: pip bu aralıkta Python 3.9 wheel'i
+#   olan en yeni sürümü seçer, kaynaktan derlemeye hiç girmez. Aralıkta wheel'li bir
+#   sürüm bulunduğu doğrulanmadı.
+# - Bu paket, projede kullanılan mujoco-py ve MuJoCo 2.1 binary'lerinden bağımsız.
+mujoco>=2.3.1.post1,<2.4
