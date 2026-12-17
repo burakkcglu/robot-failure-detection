@@ -43,9 +43,10 @@ def load_policy(ckpt_path, device, out_dir, num_inference_steps=FLOW_INFERENCE_S
     return policy, cfg, epoch
 
 
-def make_runner(cfg, seeds_start, n_seeds, n_envs, out_dir, max_steps=400):
+def make_runner(cfg, seeds_start, n_seeds, n_envs, out_dir, max_steps=400, n_obs_steps=None):
     """FAIL-Detect runner'ı: test seed'leri seeds_start .. seeds_start+n_seeds-1, video yok.
-    Döngü runner.run ile değil, çağıran tarafta kurulur (env, env_init_fn_dills, env_seeds kullanılır)."""
+    Döngü runner.run ile değil, çağıran tarafta kurulur (env, env_init_fn_dills, env_seeds kullanılır).
+    n_obs_steps verilirse ortam o kadar son gözlem döndürür (policy yine son 2'sini kullanır)."""
     import hydra
     rc = cfg.task.env_runner.copy()
     rc._target_ = FD_RUNNER
@@ -55,4 +56,6 @@ def make_runner(cfg, seeds_start, n_seeds, n_envs, out_dir, max_steps=400):
     rc.test_start_seed = seeds_start
     rc.n_envs = n_envs
     rc.max_steps = max_steps
+    if n_obs_steps is not None:
+        rc.n_obs_steps = n_obs_steps
     return hydra.utils.instantiate(rc, output_dir=str(out_dir))
