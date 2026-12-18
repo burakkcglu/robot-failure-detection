@@ -42,8 +42,11 @@ K = 4
 HISTORY = 8
 MAX_STEPS = 400
 FRAME_EVERY = 2
-# FAIL-Detect değişikliği 50. adımdan sonraki ilk sorguda yapar (eval_together.py:115), yani 56'da.
-SHIFT_STEP = 56
+# Değişikliğin uygulandığı adım (sorgu başında, o sorgunun aksiyonlarından önce).
+#   camera    FAIL-Detect gibi 50. adımdan sonraki ilk sorguda (eval_together.py:115), yani 56'da.
+#   friction  proposal'daki gibi bölümün başında: reset'ten hemen sonra, ilk aksiyondan önce.
+#             Reset modeli yeniden kurabildiği için reset'ten önce değil sonra uygulanır.
+SHIFT_STEP = {"camera": 56, "friction": 0}
 CAMERA_DELTA = 0.1
 CAMERAS = ("agentview_image", "robot0_eye_in_hand_image")
 SPLIT_SHIFT = {"fit": None, "calib": None, "test_id": None,
@@ -116,7 +119,7 @@ def run_group(env, policy, init_fns, seeds, device, to_env=lambda a: a, shift=No
     policy.reset()
     hist, actions, frames, states = [], [], [], []
     for step in range(0, MAX_STEPS, policy.n_action_steps):
-        if shift is not None and step == SHIFT_STEP:
+        if shift is not None and step == SHIFT_STEP[shift]:
             _run_each(env, [functools.partial(shifts.apply_shift, kind=shift, value=shift_value)] * n)
         states.append(np.stack(_run_each(env, [shifts.sim_state] * n)))
         obs_t = {k: torch.from_numpy(np.asarray(v)).to(device) for k, v in obs.items()}
@@ -147,7 +150,7 @@ def run_group(env, policy, init_fns, seeds, device, to_env=lambda a: a, shift=No
             raise RuntimeError(f"Seed {seed}: {MAX_STEPS} adım bekleniyordu, {len(r)} geldi")
         hit = np.flatnonzero(r >= 1 - 1e-6)
         meta = {"seed": int(seed), "success": bool(len(hit)), "success_step": int(hit[0]) + 1 if len(hit) else None,
-                "shift": shift, "shift_value": shift_value, "shift_step": SHIFT_STEP if shift else None}
+                "shift": shift, "shift_value": shift_value, "shift_step": SHIFT_STEP[shift] if shift else None}
         out.append({"hist": hist[i], "actions": actions[i], "reward": r, "frames": frames[i],
                     "states": states[i], "meta": meta})
     return out
@@ -233,7 +236,7 @@ def main():
     name = args.split if args.split != "shift_pilot" else f"shift_pilot_{shift}_{value:g}"
     directory = PROJECT_DIR / "results" / "rollouts" / name
     check_config(directory, {"split": args.split, "shift": shift, "shift_value": value,
-                             "shift_step": SHIFT_STEP if shift else None, "k": K, "max_steps": MAX_STEPS,
+                             "shift_step": SHIFT_STEP[shift] if shift else None, "k": K, "max_steps": MAX_STEPS,
                              "policy_sha256": frozen["sha256"]})
 
     from collect.policy_load import load_policy, make_runner

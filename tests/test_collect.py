@@ -197,14 +197,21 @@ def test_rollout_independent_of_grouping(policy):
 @pytest.mark.parametrize("kind,value,column,before,after", [("camera", 0.1, 1, 0.5, 0.6), ("friction", 0.3, 2, 1, 0.3)])
 def test_shift_timing_and_restore(policy, kind, value, column, before, after):
     vec, shifted = run(policy, [1, 2], n_envs=2, shift=kind, shift_value=value)
+    step = cr.SHIFT_STEP[kind]
     for t, *vals in vec.envs[0].log:
-        assert np.isclose(vals[column - 1], after if t > cr.SHIFT_STEP else before), t
-    assert shifted[0]["meta"]["shift_step"] == 56
+        assert np.isclose(vals[column - 1], after if t > step else before), t
+    assert shifted[0]["meta"]["shift_step"] == step
     _, again = run(policy, [1, 2], vec=vec)                 # aynı ortamlar, değişiklik geri alınmış olmalı
     _, fresh = run(policy, [1, 2], n_envs=2)
     assert np.allclose(again[0]["hist"], fresh[0]["hist"], atol=1e-5)
-    assert np.allclose(shifted[0]["hist"][:8], fresh[0]["hist"][:8], atol=1e-5)
-    assert not np.allclose(shifted[0]["hist"][8], fresh[0]["hist"][8], atol=1e-5)
+    q = step // 8                                           # değişikliğin yapıldığı sorgu
+    assert np.allclose(shifted[0]["hist"][:q + 1], fresh[0]["hist"][:q + 1], atol=1e-5)
+    assert not np.allclose(shifted[0]["hist"][q + 1], fresh[0]["hist"][q + 1], atol=1e-5)
+
+
+def test_shift_steps():
+    # Kamera FAIL-Detect'teki gibi 56. adımda, sürtünme proposal'daki gibi bölümün başında.
+    assert cr.SHIFT_STEP == {"camera": 56, "friction": 0}
 
 
 def test_friction_touches_only_grip():
