@@ -10,10 +10,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 pytest.importorskip("torch")
 
+from detect import alarm_onset as ao  # noqa: E402
 from detect import evaluate as ev  # noqa: E402
 from detect import run_detectors as rd  # noqa: E402
+from detect import timing as tm  # noqa: E402
 from faildet.baselines import RNDDetector, demo_input, recent  # noqa: E402
 from faildet.detector import FAIL_DETECT  # noqa: E402
+from test_collect import policy  # noqa: E402,F401
 from test_features_detector import rollout  # noqa: E402
 
 needs_upstream = pytest.mark.skipif(not (FAIL_DETECT / "diffusion_policy").is_dir(),
@@ -127,3 +130,55 @@ def test_summary_averages_seeds():
     r = ev.summarize(first, failure)
     assert r["tpr"] == 0.75 and (r["tpr_seed_min"], r["tpr_seed_max"]) == (0.5, 1.0)
     assert r["fpr"] == 0.25 and r["median_alarm_step"] == 24
+
+
+def test_alarm_relative_to_onset():
+    # onset 40: 5. sorgu (adım 40) zamanında, 6. sorgu (adım 48) geç
+    r = ao.compare([[5, 6, -1, 2], [5, 6, -1, -1]], [40, 40, 40, 40])
+    assert (r["by_onset"], r["after"], r["missed"]) == (3 / 8, 2 / 8, 3 / 8)
+    assert r["diff_median"] == 0 and r["n"] == 4
+    none = ao.compare([[-1, -1]], [10, 20])
+    assert none["missed"] == 1 and np.isnan(none["diff_median"])
+
+
+def test_alarm_onset_matches_rollouts_by_seed(tmp_path):
+    """Sırası karışık etiketler doğru rollout'un alarmıyla eşleşmeli."""
+    ok = lambda s: {"seed": s, "success": True, "success_step": 80}       # noqa: E731
+    bad = lambda s: {"seed": s, "success": False, "success_step": None}   # noqa: E731
+    metas = {"calib": [ok(i) for i in range(90)], **{c: [ok(1), bad(2), bad(3)] for c in ev.CONDITIONS}}
+    arrays = {"calib": synthetic_scores(90), **{c: np.zeros((3, 50, 1)) for c in ev.CONDITIONS}}
+    for c in ev.CONDITIONS:
+        arrays[c][1, 10:] = 1e3                                          # seed 2: adım 80'de alarm, seed 3: yok
+    (tmp_path / "scores" / "base").mkdir(parents=True)
+    np.savez(tmp_path / "scores" / "base" / "seed_0.npz", **arrays)
+    (tmp_path / "scores" / "rollouts.json").write_text(json.dumps({"splits": metas, "configs": {}}))
+    items = [{"id": f"R{i}", "condition": c, "seed": s, "labelers": ["x", "y"]}
+             for i, (c, s) in enumerate((c, s) for c in ev.CONDITIONS for s in (3, 2))]
+    (tmp_path / "onset" / "labels").mkdir(parents=True)
+    (tmp_path / "onset" / "key.json").write_text(json.dumps({"set_id": "k", "items": items}))
+    for name in "xy":
+        lab = {i["id"]: {"step": 100 if i["seed"] == 2 else 60, "type": "kayma", "ambiguous": False} for i in items}
+        (tmp_path / "onset" / "labels" / f"{name}.json").write_text(json.dumps({"set_id": "k", "labeler": name, "labels": lab}))
+    rows = {r["group"]: r for r in ao.run(tmp_path)}
+    assert rows["hepsi"]["n"] == rows["ortak"]["n"] == 6 and rows["test_id"]["n"] == 2
+    assert rows["hepsi"]["by_onset"] == rows["hepsi"]["missed"] == 0.5 and rows["hepsi"]["diff_median"] == -20
+    items[0]["seed"] = 1                                                 # başarılı rollout'a etiket olamaz
+    (tmp_path / "onset" / "key.json").write_text(json.dumps({"set_id": "k", "items": items}))
+    with pytest.raises(SystemExit):
+        ao.run(tmp_path)
+
+
+@needs_upstream
+def test_timing_runs_every_method(policy):  # noqa: F811
+    import torch
+    from unittest import mock
+    rng = np.random.default_rng(0)
+    obs = {"agentview_image": torch.rand(1, 8, 3, 84, 84), "robot0_eye_in_hand_image": torch.rand(1, 8, 3, 84, 84),
+           "pos": torch.rand(1, 8, 3)}
+    seen = []
+    real = tm.encode
+    with mock.patch.object(tm, "encode", lambda p, o: (seen.append(o["pos"].shape[1]), real(p, o))[1]):
+        rows = tm.run(policy, obs, [rollout(rng) for _ in range(8)], "cpu", n=4, warmup=1, down_dims=(16, 32))
+    assert [r["method"] for r in rows] == ["policy (izleme yok)", *ev.METHODS]
+    assert all(0 < r["median_ms"] <= r["p95_ms"] and r["n"] == 4 for r in rows)
+    assert seen == [2] * 5 + [6] * 10                                    # yalnız T ve S 6 eski gözlemi kodlar
