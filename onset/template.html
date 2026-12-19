@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Onset etiketleme</title>
+<style>
+:root { --bg:#f5f6f4; --panel:#fff; --ink:#1d2421; --dim:#5d6863; --line:#d5dad7; --accent:#0b6b57; --mark:#c4461f; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#151917; --panel:#1e2421; --ink:#e7ece9; --dim:#9aa6a0; --line:#343c38; --accent:#4fc3a5; --mark:#ff8458; }
+}
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif; }
+button, select, input { font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:7px 12px; }
+button { cursor:pointer; }
+button:hover:not(:disabled) { border-color:var(--accent); }
+button:disabled { opacity:.45; cursor:default; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.primary { background:var(--accent); border-color:var(--accent); color:var(--bg); font-weight:600; }
+#start { max-width:680px; margin:0 auto; padding:40px 20px 60px; }
+h1 { font-size:26px; line-height:1.2; margin:0 0 12px; }
+h2 { font-size:17px; margin:24px 0 6px; }
+#start ul { margin:0; padding-left:20px; }
+#start li { margin:5px 0; }
+.who { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+#app { max-width:1120px; margin:0 auto; padding:16px 20px 40px; }
+header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; }
+header .grow { flex:1; }
+#runs { display:flex; gap:5px; flex-wrap:wrap; margin-bottom:14px; }
+#runs button { padding:3px 8px; font-size:14px; font-variant-numeric:tabular-nums; }
+#runs .done { border-color:var(--accent); color:var(--accent); }
+#runs [aria-current=true] { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+.views { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+figure { margin:0; min-width:0; }
+canvas { width:100%; max-height:62vh; object-fit:contain; display:block; background:#000; border-radius:6px; }
+figcaption { color:var(--dim); font-size:14px; margin-top:3px; }
+.track { position:relative; margin:14px 0 4px; }
+#slider { width:100%; padding:0; margin:0; accent-color:var(--accent); }
+#pin { position:absolute; top:-7px; width:3px; height:32px; margin-left:-1.5px; background:var(--mark); pointer-events:none; }
+.row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:10px; }
+#time { min-width:118px; font-variant-numeric:tabular-nums; font-weight:600; }
+#state { color:var(--mark); font-weight:600; font-variant-numeric:tabular-nums; }
+#note { flex:1; min-width:200px; }
+label.check { display:flex; align-items:center; gap:7px; }
+.hint { color:var(--dim); font-size:14px; margin-top:16px; }
+kbd { border:1px solid var(--line); border-radius:4px; padding:0 5px; font:13px ui-monospace,monospace; }
+@media (max-width:640px) { .views { grid-template-columns:1fr; } canvas { max-height:40vh; } }
+</style>
+</head>
+<body>
+<main id="start">
+  <h1>Hata nerede başladı?</h1>
+  <p>Her kayıtta robot görevi başaramadı. Görevin, hatanın <b>ilk görünür anını</b> işaretlemek. Etiketlerini bitirene kadar diğerleriyle konuşma, sonuçlarınızı karşılaştırmayın.</p>
+  <h2>Neyi işaretliyoruz</h2>
+  <ul>
+    <li><b>Kaçırma:</b> tutucu kapanıyor ama somunu alamıyor. Tutucunun boş kapandığı an.</li>
+    <li><b>Kayma:</b> somun tutulduktan sonra parmaklarda kayıyor ya da düşüyor. Kaymanın başladığı an.</li>
+    <li><b>Takılma:</b> somun çubuğa oturmuyor ya da bir yere sıkışıyor. İlk takıldığı an.</li>
+    <li><b>Duraklama veya sapma:</b> robot ilerlemeyi bırakıyor ya da yanlış yere gidiyor. İlerlemenin durduğu an.</li>
+  </ul>
+  <h2>Kurallar</h2>
+  <ul>
+    <li>Robot hatayı tamamen düzeltip göreve normal devam ederse o olayı sayma. Düzelmeyen ilk olayı işaretle.</li>
+    <li>Kameranın aniden kayması hata değildir. Robotun davranışına bak.</li>
+    <li>Anı seçemiyorsan, 16 adımdan uzak iki aday varsa ya da olay görünmüyorsa en iyi tahminini işaretle ve <b>Belirsiz</b> kutusunu seç.</li>
+    <li>Önce kaydı baştan sona izle, sonra geri dönüp kare kare bul.</li>
+  </ul>
+  <h2>Sen kimsin?</h2>
+  <div class="who" id="who"></div>
+</main>
+
+<main id="app" hidden>
+  <header>
+    <b id="title"></b><span id="progress" class="hint" style="margin:0"></span><span class="grow"></span>
+    <button id="rules">Kurallar</button>
+    <button id="export" class="primary">Etiketleri indir</button>
+  </header>
+  <nav id="runs" aria-label="Kayıtlar"></nav>
+  <div class="views">
+    <figure><canvas id="cam0"></canvas><figcaption>Sabit kamera</figcaption></figure>
+    <figure><canvas id="cam1"></canvas><figcaption>Bilek kamerası</figcaption></figure>
+  </div>
+  <div class="track"><input type="range" id="slider" min="0" value="0" aria-label="Kare"><div id="pin" hidden></div></div>
+  <div class="row">
+    <span id="time"></span>
+    <button id="play">Oynat</button>
+    <select id="speed" aria-label="Hız"><option value="0.5">0,5x</option><option value="1" selected>1x</option><option value="2">2x</option></select>
+    <button id="back" aria-label="Bir kare geri">&minus;1 kare</button>
+    <button id="fwd" aria-label="Bir kare ileri">+1 kare</button>
+    <button id="mark" class="primary">Hata burada başladı</button>
+    <span id="state"></span>
+  </div>
+  <div class="row">
+    <select id="type" aria-label="Hata türü">
+      <option value="">Hata türü seç</option><option value="kacirma">Kaçırma</option><option value="kayma">Kayma</option>
+      <option value="takilma">Takılma</option><option value="duraklama">Duraklama veya sapma</option><option value="diger">Diğer</option>
+    </select>
+    <label class="check"><input type="checkbox" id="amb"> Belirsiz</label>
+    <input id="note" placeholder="Not (isteğe bağlı)" aria-label="Not">
+    <button id="next">Sonraki kayıt</button>
+  </div>
+  <p class="hint"><kbd>boşluk</kbd> oynat, <kbd>←</kbd> <kbd>→</kbd> bir kare, <kbd>Shift</kbd>+<kbd>←</kbd> <kbd>→</kbd> 8 adım, <kbd>M</kbd> işaretle, <kbd>B</kbd> belirsiz, <kbd>N</kbd> sonraki. Etiketler bu tarayıcıda otomatik saklanır.</p>
+</main>
+
+<script>
+const D = /*DATA*/null;
+const $ = id => document.getElementById(id);
+let who = null, runs = [], labels = {}, cur = 0, frame = 0, imgs = [], timer = null, dirty = false, token = 0;
+const storeKey = () => `onset-${D.set_id}-${who}`;
+const stepOf = f => (f + 1) * D.frame_every;
+
+for (const name of D.labelers) {
+  const b = document.createElement('button');
+  b.textContent = name; b.onclick = () => begin(name); $('who').append(b);
+}
+
+function begin(name) {
+  who = name; labels = {};
+  try { labels = JSON.parse(localStorage.getItem(storeKey())) || {}; } catch (e) {}
+  runs = D.runs.filter(r => r.labelers.includes(who));
+  $('start').hidden = true; $('app').hidden = false;
+  $('runs').replaceChildren(...runs.map((r, i) => {
+    const b = document.createElement('button'); b.textContent = r.id; b.onclick = () => open(i); return b;
+  }));
+  const first = runs.findIndex(r => !complete(r));
+  open(first < 0 ? 0 : first);
+}
+const complete = r => { const l = labels[r.id]; return !!(l && l.step != null && l.type); };
+
+async function open(i) {
+  stop(); cur = i; frame = 0;
+  const r = runs[i], mine = ++token;
+  $('slider').max = r.n - 1;
+  for (const c of [0, 1]) { $('cam' + c).width = $('cam' + c).height = D.size * 6; }
+  const l = labels[r.id] || {};
+  $('type').value = l.type || ''; $('amb').checked = !!l.ambiguous; $('note').value = l.note || '';
+  imgs = []; refresh();
+  const loaded = await Promise.all(r.cams.map(async b64 => {
+    const im = new Image(); im.src = 'data:image/jpeg;base64,' + b64; await im.decode(); return im;
+  }));
+  if (mine !== token) return;
+  imgs = loaded; draw();
+}
+
+function draw() {
+  $('slider').value = frame;
+  $('time').textContent = `Adım ${stepOf(frame)} / ${stepOf(runs[cur].n - 1)}`;
+  imgs.forEach((im, c) => {
+    const s = D.size, cv = $('cam' + c), g = cv.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(im, (frame % D.cols) * s, Math.floor(frame / D.cols) * s, s, s, 0, 0, cv.width, cv.height);
+  });
+}
+function refresh() {
+  const r = runs[cur], l = labels[r.id] || {}, done = runs.filter(complete).length;
+  $('title').textContent = `${who} · ${r.id}`;
+  $('progress').textContent = `${done} / ${runs.length} tamam`;
+  [...$('runs').children].forEach((b, i) => {
+    b.classList.toggle('done', complete(runs[i])); b.setAttribute('aria-current', i === cur);
+    b.title = complete(runs[i]) ? 'Tamam' : 'Eksik';
+  });
+  const has = l.step != null;
+  $('state').textContent = has ? `İşaret: adım ${l.step}` + (l.type ? '' : ', türü seç') : '';
+  $('pin').hidden = !has;
+  if (has) {   // kaydırıcının topuzu 16 px, iki uçta yarısı kadar boşluk kalır
+    const t = (l.step / D.frame_every - 1) / (r.n - 1);
+    $('pin').style.left = `calc(8px + ${t} * (100% - 16px))`;
+  }
+  draw();
+}
+function update(change) {
+  const id = runs[cur].id;
+  labels[id] = Object.assign({ step: null, type: '', ambiguous: false, note: '' }, labels[id], change);
+  dirty = true;
+  try { localStorage.setItem(storeKey(), JSON.stringify(labels)); } catch (e) {
+    $('progress').title = 'Tarayıcı saklamaya izin vermiyor; sayfayı kapatmadan etiketleri indirin.';
+  }
+  refresh();
+}
+function seek(f) { frame = Math.max(0, Math.min(runs[cur].n - 1, f)); draw(); }
+function stop() { clearInterval(timer); timer = null; $('play').textContent = 'Oynat'; }
+function play() {
+  if (timer) return stop();
+  if (frame >= runs[cur].n - 1) seek(0);
+  $('play').textContent = 'Durdur';
+  timer = setInterval(() => { if (frame >= runs[cur].n - 1) stop(); else seek(frame + 1); }, 100 / +$('speed').value);
+}
+const mark = () => { stop(); update({ step: stepOf(frame) }); };
+const next = () => open((cur + 1) % runs.length);
+
+$('slider').oninput = e => { stop(); seek(+e.target.value); };
+$('play').onclick = play;
+$('speed').onchange = () => { if (timer) { stop(); play(); } };
+$('back').onclick = () => { stop(); seek(frame - 1); };
+$('fwd').onclick = () => { stop(); seek(frame + 1); };
+$('mark').onclick = mark;
+$('next').onclick = next;
+$('type').onchange = e => update({ type: e.target.value });
+$('amb').onchange = e => update({ ambiguous: e.target.checked });
+$('note').oninput = e => update({ note: e.target.value });
+$('rules').onclick = () => { stop(); $('app').hidden = true; $('start').hidden = false; };
+$('export').onclick = () => {
+  const missing = runs.filter(r => !complete(r)).map(r => r.id);
+  if (missing.length && !confirm(`${missing.length} kayıt eksik: ${missing.join(', ')}. Yine de indirilsin mi?`)) return;
+  const out = Object.fromEntries(runs.filter(complete).map(r => [r.id, labels[r.id]]));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ set_id: D.set_id, labeler: who, labels: out }, null, 1)], { type: 'application/json' }));
+  a.download = `onset_${who}.json`; a.click(); dirty = false;
+};
+addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+addEventListener('keydown', e => {
+  if ($('app').hidden || e.ctrlKey || e.metaKey || e.altKey || e.target.id === 'note' || e.target.tagName === 'SELECT') return;
+  const jump = e.shiftKey ? 8 / D.frame_every : 1, k = e.key.toLowerCase();
+  if (k === 'arrowleft') { stop(); seek(frame - jump); }
+  else if (k === 'arrowright') { stop(); seek(frame + jump); }
+  else if (k === ' ') play();
+  else if (k === 'm') mark();
+  else if (k === 'b') { $('amb').checked = !$('amb').checked; update({ ambiguous: $('amb').checked }); }
+  else if (k === 'n') next();
+  else return;
+  e.preventDefault();
+});
+</script>
+</body>
+</html>

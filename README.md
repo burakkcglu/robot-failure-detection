@@ -19,6 +19,7 @@ tests/         simülasyon gerektirmeyen testler
 colab/         Colab kurulumu ve policy eğitimi
 collect/       policy yükleme, ortam değişiklikleri ve rollout toplama
 detect/        dedektör eğitimi, skorlama ve sonuç tabloları
+onset/         hata başlangıcı etiketleme sayfası ve etiket uyumu
 eval/          checkpoint seçimi ve dondurma
 configs/       seed aralıkları
 third_party/   FAIL-Detect (submodule, b758e55, değiştirilmez)
@@ -33,7 +34,7 @@ git clone --recurse-submodules https://github.com/burakkcglu/robot-failure-detec
 cd robot-failure-detection
 python3 -m venv .venv
 .venv/bin/pip install torch --index-url https://download.pytorch.org/whl/cpu
-.venv/bin/pip install numpy scipy pyyaml pytest einops
+.venv/bin/pip install numpy scipy pyyaml pytest einops pillow
 .venv/bin/python -m pytest tests
 ```
 
