@@ -17,7 +17,8 @@ Taklit öğrenmesiyle eğitilmiş bir robot policy'sini çalışırken izleyen v
 faildet/       özellikler, akış tabanlı skor, alarm eşiği, ölçüler
 tests/         simülasyon gerektirmeyen testler
 colab/         Colab kurulumu ve policy eğitimi
-collect/       policy yükleme ve ortamlar
+collect/       policy yükleme, ortam değişiklikleri ve rollout toplama
+detect/        dedektör eğitimi, skorlama ve sonuç tabloları
 eval/          checkpoint seçimi ve dondurma
 configs/       seed aralıkları
 third_party/   FAIL-Detect (submodule, b758e55, değiştirilmez)
