@@ -90,6 +90,22 @@ def test_train_score_evaluate(tmp_path, monkeypatch):
     assert ("tek_ornek", "A", "test_id", 0.05) in get and ("tek_ornek", "base", "test_id", 0.05) not in get
     assert "sürtünme x0.02" in ev.markdown(rows, diffs, configs)
 
+    # Ek analiz ayrı klasöre yazılır, ana skorlar değişmez; rnd/logpzo_demo ana klasörden okunur.
+    before = {p: p.read_bytes() for p in (tmp_path / "scores").rglob("*.npz")}
+    (tmp_path / "scores" / "rnd").mkdir()
+    for s in (0, 1):
+        (tmp_path / "scores" / "rnd" / f"seed_{s}.npz").write_bytes((tmp_path / "scores" / "A" / f"seed_{s}.npz").read_bytes())
+    rd.run(tmp_path, ["base", "A", "T", "S"], epochs=15, clip=5.0, **kw)
+    assert before == {p: p.read_bytes() for p in before}
+    scores, _, _ = ev.load_scores(tmp_path, clip=True)
+    assert sorted(scores) == ["A", "S", "T", "base", "rnd"]
+    np.testing.assert_array_equal(scores["rnd"][0]["calib"], ev.load_scores(tmp_path)[0]["A"][0]["calib"])
+    assert ev.evaluate(tmp_path, n_boot=50, n_band=20, clip=True)[0]
+    with pytest.raises(SystemExit):
+        rd.run(tmp_path, ["rnd"], epochs=15, clip=5.0, **kw)
+    (tmp_path / "scores" / "rnd" / "seed_0.npz").unlink()
+    (tmp_path / "scores" / "rnd" / "seed_1.npz").unlink()
+
     # Var olan skorlar yeniden eğitilmez; farklı ayarla karışmaz.
     monkeypatch.setattr(rd, "train", lambda *a: pytest.fail("yeniden eğitmemeliydi"))
     rd.run(tmp_path, ["base"], epochs=15, **kw)

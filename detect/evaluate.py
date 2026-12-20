@@ -7,8 +7,13 @@ Ek duyarlılık satırları:
 
 Çıktı: results/detection/metrics.csv, differences.csv (eşli bootstrap), summary.md
 
+--clip: ek analiz. base, A, T, S results/scores_clip'ten, rnd ve logpzo_demo results/scores'tan okunur;
+çıktı results/detection_clip/ altına yazılır.
+
   python detect/evaluate.py
+  python detect/evaluate.py --clip
 """
+import argparse
 import csv
 import json
 import math
@@ -52,12 +57,16 @@ def alarms(scores, metas, alpha, mode="ana", n_band=N_BAND):
     return {c: first_alarms(cut(c), band.threshold) for c in CONDITIONS}
 
 
-def load_scores(root):
+def load_scores(results, clip=False):
+    root = results / ("scores_clip" if clip else "scores")
     info = json.loads((root / "rollouts.json").read_text())
+    if clip and json.loads((results / "scores" / "rollouts.json").read_text())["splits"] != info["splits"]:
+        sys.exit("HATA: scores ve scores_clip farklı rollout'lardan üretilmiş")
     metas = info["splits"]
     out = {}
     for method in METHODS:
-        for path in sorted((root / method).glob("seed_*.npz")):
+        source = results / "scores" if clip and method in ("rnd", "logpzo_demo") else root
+        for path in sorted((source / method).glob("seed_*.npz")):
             with np.load(path) as z:
                 scores = {s: z[s] for s in ("calib", *CONDITIONS)}
             for s, v in scores.items():
@@ -88,8 +97,8 @@ def summarize(first, failure):
     return row
 
 
-def evaluate(results, n_boot=10000, n_band=N_BAND):
-    scores, metas, configs = load_scores(results / "scores")
+def evaluate(results, n_boot=10000, n_band=N_BAND, clip=False):
+    scores, metas, configs = load_scores(results, clip)
     failure = {c: np.array([not m["success"] for m in metas[c]]) for c in CONDITIONS}
     rows, main = [], {}
     for mode in MODES:
@@ -170,14 +179,20 @@ def write_csv(path, rows):
 
 
 def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--clip", action="store_true")
+    clip = p.parse_args().clip
     results = PROJECT_DIR / "results"
-    rows, diffs, configs = evaluate(results)
-    out = results / "detection"
+    rows, diffs, configs = evaluate(results, clip=clip)
+    out = results / ("detection_clip" if clip else "detection")
     out.mkdir(parents=True, exist_ok=True)
     write_csv(out / "metrics.csv", rows)
     if diffs:
         write_csv(out / "differences.csv", diffs)
     text = markdown(rows, diffs, configs)
+    if clip:
+        text = ("**Ek analiz (test sonuçları görüldükten sonra):** base, A, T ve S'de standardize girdiler sınırlandı.\n\n"
+                + text)
     (out / "summary.md").write_text(text, encoding="utf-8")
     print(text)
 

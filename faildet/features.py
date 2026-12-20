@@ -24,13 +24,19 @@ VARIANTS = ("base", "A", "T", "S")
 
 
 class Standardizer:
+    """clip verilirse standardize değerler [-clip, clip] aralığında tutulur: fit verisinde neredeyse hep 0
+    olan görsel boyutlar (std ~0.001) küçük bir oynamada onlarca std'ye çıkıp skoru tek başına belirlemesin."""
+    def __init__(self, clip=None):
+        self.clip = clip
+
     def fit(self, x):
         self.mean, std = x.mean(0), x.std(0)
         self.std = np.where(std < 1e-4, 1.0, std)      # neredeyse sabit boyutlar şişirilmez
         return self
 
     def __call__(self, x):
-        return (x - self.mean) / self.std
+        z = (x - self.mean) / self.std
+        return z if self.clip is None else np.clip(z, -self.clip, self.clip)
 
 
 class PCA:
@@ -56,9 +62,10 @@ def step_sequence(hist):
 class GRUEncoder(nn.Module):
     """Sonraki gözlemi tahmin ederek (öz-denetimli) eğitilen, sonra dondurulan özetleyici."""
 
-    def __init__(self, hidden=64, seed=0, epochs=30, batch=256, lr=1e-3, device="cpu"):
+    def __init__(self, hidden=64, seed=0, epochs=30, batch=256, lr=1e-3, device="cpu", clip=None):
         super().__init__()
         self.seed, self.epochs, self.batch, self.lr, self.device = seed, epochs, batch, lr, device
+        self.clip = clip
         with torch.random.fork_rng():
             torch.manual_seed(seed)
             self.gru = nn.GRU(OBS_DIM, hidden, batch_first=True)
@@ -66,7 +73,7 @@ class GRUEncoder(nn.Module):
         self.to(device)
 
     def fit(self, hists):
-        self.norm = Standardizer().fit(np.concatenate([step_sequence(h) for h in hists]))
+        self.norm = Standardizer(self.clip).fit(np.concatenate([step_sequence(h) for h in hists]))
         xs, ys = [], []
         for h in hists:
             seq = self.norm(step_sequence(h)).astype(np.float32)
@@ -104,23 +111,23 @@ def _rows(x):
 
 
 class FeatureBuilder:
-    def __init__(self, variant, n_pca=64, gru=None):
+    def __init__(self, variant, n_pca=64, gru=None, clip=None):
         if variant not in VARIANTS:
             raise ValueError(f"Bilinmeyen varyant: {variant}")
         if variant == "S" and gru is None:
             raise ValueError("S varyantı eğitilmiş bir GRUEncoder ister")
-        self.variant, self.n_pca, self.gru = variant, n_pca, gru
+        self.variant, self.n_pca, self.gru, self.clip = variant, n_pca, gru, clip
 
     def fit(self, rollouts):
         hist = np.concatenate([r["hist"] for r in rollouts]).astype(np.float64)
-        self.recent_norm = Standardizer().fit(hist[:, -2:].reshape(len(hist), -1))
+        self.recent_norm = Standardizer(self.clip).fit(hist[:, -2:].reshape(len(hist), -1))
         if self.variant == "A":
             act = np.concatenate([r["actions"] for r in rollouts]).astype(np.float64)
-            self.action_norm = Standardizer().fit(act.reshape(-1, act.shape[-2] * act.shape[-1]))
+            self.action_norm = Standardizer(self.clip).fit(act.reshape(-1, act.shape[-2] * act.shape[-1]))
         elif self.variant == "T":
             self.pca = PCA(self.n_pca).fit(hist[:, :-2, VISUAL].reshape(len(hist), -1))
         if self.variant in "TS":
-            self.context_norm = Standardizer().fit(self._context(hist))
+            self.context_norm = Standardizer(self.clip).fit(self._context(hist))
         return self
 
     def _context(self, hist):

@@ -116,3 +116,19 @@ def test_end_to_end_catches_the_right_failures():
     assert rate["base", "normal"] <= 0.25 and rate["A", "normal"] <= 0.25
     assert rate["base", "sapma"] >= 0.9
     assert rate["A", "aksiyon"] >= 0.9 and rate["base", "aksiyon"] <= 0.25
+
+
+def test_clip_bounds_nearly_dead_dimension():
+    """Fit'te neredeyse hep 0 olan boyut sınırsız halde onlarca std'ye çıkar; clip yalnız aşanı değiştirir."""
+    rng = np.random.default_rng(0)
+    fit = [rollout(rng) for _ in range(5)]
+    for r in fit:
+        r["hist"][:, :, 3] = 0.001 * rng.random(r["hist"].shape[:2])
+    test = rollout(rng)
+    test["hist"][:, :, 3] = 0.08
+    gru = GRUEncoder(hidden=16, epochs=2, clip=5.0).fit([r["hist"] for r in fit])
+    plain = FeatureBuilder("base").fit(fit).transform(test)
+    assert plain.max() > 50
+    np.testing.assert_array_equal(FeatureBuilder("base", clip=5.0).fit(fit).transform(test), np.clip(plain, -5, 5))
+    for v in ("A", "T", "S"):
+        assert np.abs(FeatureBuilder(v, n_pca=20, gru=gru, clip=5.0).fit(fit).transform(test)).max() <= 5

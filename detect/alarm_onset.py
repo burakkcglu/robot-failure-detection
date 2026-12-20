@@ -8,10 +8,11 @@ Etiketlenmiş başarısız rollout'larda (results/onset) her yöntemin ilk alarm
 q. sorgunun alarmı 8q. adımda, o adıma kadarki gözlemlerle verilir. Onset'ten çok önceki alarmlar hatayla
 ilgisiz olabilir; bu tablo aynı koşuldaki boşa alarm oranıyla (evaluate.py, FPR) birlikte okunmalıdır.
 
-Çıktı: results/detection/alarm_onset.csv
+Çıktı: results/detection/alarm_onset.csv (--clip ile results/detection_clip/, bkz. evaluate.py)
 
   python detect/alarm_onset.py
 """
+import argparse
 import json
 import math
 import pathlib
@@ -43,10 +44,10 @@ def compare(alarm_query, onset):
             "diff_median": float(med), "diff_q1": float(q1), "diff_q3": float(q3)}
 
 
-def run(results, alpha=MAIN_ALPHA, n_band=N_BAND):
+def run(results, alpha=MAIN_ALPHA, n_band=N_BAND, clip=False):
     key = json.loads((results / "onset" / "key.json").read_text())
     onsets, _ = analyze(key, load_labels(results / "onset" / "labels", key["set_id"]))
-    scores, metas, _ = load_scores(results / "scores")
+    scores, metas, _ = load_scores(results, clip)
     index = {c: {m["seed"]: i for i, m in enumerate(metas[c])} for c in CONDITIONS}
     for r in onsets:
         if metas[r["condition"]][index[r["condition"]][r["seed"]]]["success"]:
@@ -63,10 +64,14 @@ def run(results, alpha=MAIN_ALPHA, n_band=N_BAND):
 
 
 def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--clip", action="store_true")
+    clip = p.parse_args().clip
     results = PROJECT_DIR / "results"
-    rows = run(results)
-    (results / "detection").mkdir(parents=True, exist_ok=True)
-    write_csv(results / "detection" / "alarm_onset.csv", rows)
+    rows = run(results, clip=clip)
+    out = results / ("detection_clip" if clip else "detection")
+    out.mkdir(parents=True, exist_ok=True)
+    write_csv(out / "alarm_onset.csv", rows)
     print("| yöntem | grup | n | onset'e kadar | sonra | kaçan | fark, adım (çeyrekler) |\n|---|---|---|---|---|---|---|")
     for r in rows:
         print(f"| {r['method']} | {r['group']} | {r['n']} | {r['by_onset']:.2f} [{r['by_onset_lo']:.2f}, {r['by_onset_hi']:.2f}] | "

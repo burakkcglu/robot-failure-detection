@@ -10,8 +10,12 @@ calib'in ilk 90 başarılısıdır (30 bant + 60 kantil). Test kümelerinin tama
        results/scores/rollouts.json   kümelerin seed, başarı ve değişiklik bilgisi
 Var olan dosyalar atlanır; yarıda kalan çalışma aynı komutla sürer.
 
+--clip 5: ek analiz. Standardize girdiler [-5, 5] ile sınırlanır; yalnız base, A, T, S. Çıktı
+results/scores_clip/ altına yazılır, ana sonuçlara dokunulmaz.
+
   bash colab/run.sh python detect/run_detectors.py
   bash colab/run.sh python detect/run_detectors.py --methods base A --seeds 0
+  bash colab/run.sh python detect/run_detectors.py --methods base A T S --clip 5
 """
 import argparse
 import json
@@ -64,7 +68,7 @@ def load_all(root, n_fit=N_FIT, n_calib=N_CALIB):
     return data, configs
 
 
-def train(method, data, seed, device, epochs, down_dims, demo_cond):
+def train(method, data, seed, device, epochs, down_dims, demo_cond, clip=None):
     """Eğitir; (rollout -> (Q, K) skor fonksiyonu, kayıplar) döndürür."""
     fit = data["fit"]
     if method == "rnd":
@@ -75,13 +79,13 @@ def train(method, data, seed, device, epochs, down_dims, demo_cond):
     if method == "logpzo_demo":
         det.fit(demo_input(demo_cond), epochs=epochs)
         return (lambda r: det.score(demo_input(recent(r["hist"])))), det.losses
-    gru = GRUEncoder(seed=seed, device=device).fit([r["hist"] for r in fit]) if method == "S" else None
+    gru = GRUEncoder(seed=seed, device=device, clip=clip).fit([r["hist"] for r in fit]) if method == "S" else None
     if gru is not None:
         spread = float(np.median(gru.encode(np.concatenate([r["hist"] for r in fit])).std(0)))
         print(f"    GRU kaybı {gru.losses[0]:.3f} -> {gru.losses[-1]:.3f}, gizli durum yayılımı {spread:.3f}")
         if spread < 1e-3:
             raise RuntimeError("GRU çöktü: bütün girdilere neredeyse aynı özeti veriyor")
-    fb = FeatureBuilder(method, gru=gru).fit(fit)
+    fb = FeatureBuilder(method, gru=gru, clip=clip).fit(fit)
     det.fit(np.concatenate([fb.transform(r) for r in fit]), epochs=epochs)
     return (lambda r: det.score(fb.transform(r))), det.losses
 
@@ -95,8 +99,10 @@ def save(path, arrays):
 
 
 def run(results, methods=METHODS, seeds=(0, 1, 2), epochs=200, down_dims=(256, 512, 1024), device="cpu",
-        n_fit=N_FIT, n_calib=N_CALIB):
-    scores = results / "scores"
+        n_fit=N_FIT, n_calib=N_CALIB, clip=None):
+    if clip is not None and not set(methods) <= set(VARIANTS):
+        sys.exit("HATA: --clip yalnız base, A, T, S içindir (rnd ve logpzo_demo girdiyi standardize etmez)")
+    scores = results / ("scores" if clip is None else "scores_clip")
     scores.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     data, configs = load_all(results / "rollouts", n_fit, n_calib)
@@ -108,6 +114,9 @@ def run(results, methods=METHODS, seeds=(0, 1, 2), epochs=200, down_dims=(256, 5
             "policy_sha256": configs["fit"]["policy_sha256"],
             "fit_seeds": [r["meta"]["seed"] for r in data["fit"]],
             "n_scored": {s: len(rs) for s, rs in data.items() if s != "fit"}}
+    if clip is not None:
+        info["clip"] = clip
+        print(f"Ek analiz: standardize girdiler [-{clip:g}, {clip:g}] ile sınırlı", flush=True)
     rollouts = {"configs": configs, "splits": {s: [r["meta"] for r in rs] for s, rs in data.items()}}
     (scores / "rollouts.json").write_text(json.dumps(rollouts, indent=1))
 
@@ -130,7 +139,7 @@ def run(results, methods=METHODS, seeds=(0, 1, 2), epochs=200, down_dims=(256, 5
                 print(f"{method} seed {seed}: hazır", flush=True)
                 continue
             t0 = time.time()
-            score, losses = train(method, data, seed, device, epochs, down_dims, demo_cond)
+            score, losses = train(method, data, seed, device, epochs, down_dims, demo_cond, clip)
             out = {s: np.stack([score(r) for r in rs]).astype(np.float32) for s, rs in data.items() if s != "fit"}
             if not all(np.isfinite(x).all() for x in out.values()):
                 raise RuntimeError(f"{method} seed {seed}: skorlarda NaN/Inf var")
@@ -144,10 +153,11 @@ def main():
     p.add_argument("--methods", nargs="+", default=list(METHODS), choices=METHODS)
     p.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     p.add_argument("--epochs", type=int, default=200)
+    p.add_argument("--clip", type=float, default=None)
     args = p.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"Cihaz: {device}")
-    run(PROJECT_DIR / "results", args.methods, args.seeds, args.epochs, device=device)
+    run(PROJECT_DIR / "results", args.methods, args.seeds, args.epochs, device=device, clip=args.clip)
 
 
 if __name__ == "__main__":
