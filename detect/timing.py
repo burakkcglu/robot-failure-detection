@@ -1,8 +1,8 @@
 """İzleme süresi: her sorguda dedektörün eklediği süre, 8 aksiyonluk karar aralığına (20 Hz'de 400 ms) oranla.
 
 Tek rollout, tek sorgu (batch 1) ile ölçülür. Yönteme göre şunlar dahildir:
-  ek gözlem     T ve S: policy'nin kodlamadığı 6 eski gözlemin görüntü kodlaması
-  K örnek       A ve rnd: K=4 aksiyon örneğinin üretimi (robotun uyguladığı örnek dahil)
+  ek gözlem     T, S ve HA: policy'nin kodlamadığı 6 eski gözlemin görüntü kodlaması
+  K örnek       A, HA ve rnd: K=4 aksiyon örneğinin üretimi (robotun uyguladığı örnek dahil)
   skor          özelliklerin hazırlanması ve dedektör ağı
 Süre ağırlıklara değil ağ yapısına bağlı olduğu için dedektörler burada eğitilmez.
 
@@ -25,9 +25,9 @@ if str(PROJECT_DIR) not in sys.path:
 from collect.collect_rollouts import encode, sample_actions  # noqa: E402
 from detect.evaluate import METHODS, write_csv  # noqa: E402
 from detect.run_detectors import load_split  # noqa: E402
-from faildet.baselines import RNDDetector, demo_input, recent  # noqa: E402
+from faildet.baselines import PCAKMeans, RNDDetector, demo_input, recent  # noqa: E402
 from faildet.detector import FlowDetector  # noqa: E402
-from faildet.features import VARIANTS, FeatureBuilder, GRUEncoder  # noqa: E402
+from faildet.features import WITH_ACTIONS, WITH_HISTORY, FeatureBuilder, GRUEncoder  # noqa: E402
 
 INTERVAL_MS = 1000 * 8 / 20
 K = 4
@@ -39,6 +39,9 @@ def scorer(method, rollouts, device, down_dims):
         det = RNDDetector(0, device)
         det.net.eval()
         return lambda r: det.score(recent(r["hist"]), r["actions"])
+    if method == "pca_kmeans":
+        det = PCAKMeans(0).fit(np.concatenate([recent(r["hist"]) for r in rollouts]))
+        return lambda r: det.score(recent(r["hist"]))
     det = FlowDetector(0, device, down_dims)
     det.net.eval()
     if method == "logpzo_demo":
@@ -86,9 +89,9 @@ def run(policy, obs, rollouts, device, n=300, warmup=30, down_dims=(256, 512, 10
         score = scorer(method, rollouts, device, down_dims)
 
         def monitor(x, method=method, score=score):
-            if method in VARIANTS and method in "TS":
+            if method in WITH_HISTORY:
                 encode_steps(old)
-            if method in ("A", "rnd"):
+            if method in (*WITH_ACTIONS, "rnd"):
                 sample(x[0], K)
             score({"hist": x[0], "actions": x[1]})
         jobs[method] = monitor

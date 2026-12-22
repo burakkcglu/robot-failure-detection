@@ -1,6 +1,6 @@
 """Dedektörleri eğitir ve kalibrasyon/test rollout'larını skorlar. Simülatör gerekmez.
 
-Yöntemler: base, A, T, S (bizim varyantlar), rnd, logpzo_demo (yazarların logpZO'su, demolarla eğitilir;
+Yöntemler: base, A, T, S, HA (bizim varyantlar; HA isteğe bağlı), rnd, pca_kmeans (isteğe bağlı), logpzo_demo (yazarların logpZO'su, demolarla eğitilir;
 önce detect/demo_features.py). Eğitim verisi fit'in seed sırasıyla ilk 80 başarılı rollout'u, kalibrasyon
 calib'in ilk 90 başarılısıdır (30 bant + 60 kantil). Test kümelerinin tamamı skorlanır.
 
@@ -10,12 +10,14 @@ calib'in ilk 90 başarılısıdır (30 bant + 60 kantil). Test kümelerinin tama
        results/scores/rollouts.json   kümelerin seed, başarı ve değişiklik bilgisi
 Var olan dosyalar atlanır; yarıda kalan çalışma aynı komutla sürer.
 
---clip 5: ek analiz. Standardize girdiler [-5, 5] ile sınırlanır; yalnız base, A, T, S. Çıktı
+--clip 5: ek analiz. Standardize girdiler [-5, 5] ile sınırlanır; yalnız bizim varyantlar. Çıktı
 results/scores_clip/ altına yazılır, ana sonuçlara dokunulmaz.
 
   bash colab/run.sh python detect/run_detectors.py
   bash colab/run.sh python detect/run_detectors.py --methods base A --seeds 0
   bash colab/run.sh python detect/run_detectors.py --methods base A T S --clip 5
+  bash colab/run.sh python detect/run_detectors.py --methods pca_kmeans
+  bash colab/run.sh python detect/run_detectors.py --methods HA --clip 5
 """
 import argparse
 import json
@@ -31,11 +33,11 @@ PROJECT_DIR = pathlib.Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
-from faildet.baselines import RNDDetector, demo_input, recent  # noqa: E402
+from faildet.baselines import PCAKMeans, RNDDetector, demo_input, recent  # noqa: E402
 from faildet.detector import FlowDetector  # noqa: E402
 from faildet.features import VARIANTS, FeatureBuilder, GRUEncoder  # noqa: E402
 
-METHODS = (*VARIANTS, "rnd", "logpzo_demo")
+METHODS = (*VARIANTS, "rnd", "logpzo_demo", "pca_kmeans")
 N_FIT, N_CALIB = 80, 90
 TESTS = ("test_id", "test_camera", "test_friction")
 
@@ -75,6 +77,9 @@ def train(method, data, seed, device, epochs, down_dims, demo_cond, clip=None):
         det = RNDDetector(seed, device).fit(np.concatenate([recent(r["hist"]) for r in fit]),
                                             np.concatenate([r["actions"] for r in fit]), epochs=epochs)
         return (lambda r: det.score(recent(r["hist"]), r["actions"])), det.losses
+    if method == "pca_kmeans":
+        det = PCAKMeans(seed).fit(np.concatenate([recent(r["hist"]) for r in fit]))
+        return (lambda r: det.score(recent(r["hist"]))), [0.0]
     det = FlowDetector(seed, device, down_dims)
     if method == "logpzo_demo":
         det.fit(demo_input(demo_cond), epochs=epochs)
@@ -101,7 +106,7 @@ def save(path, arrays):
 def run(results, methods=METHODS, seeds=(0, 1, 2), epochs=200, down_dims=(256, 512, 1024), device="cpu",
         n_fit=N_FIT, n_calib=N_CALIB, clip=None):
     if clip is not None and not set(methods) <= set(VARIANTS):
-        sys.exit("HATA: --clip yalnız base, A, T, S içindir (rnd ve logpzo_demo girdiyi standardize etmez)")
+        sys.exit("HATA: --clip yalnız bizim varyantlar içindir (rnd, logpzo_demo ve pca_kmeans girdiyi standardize etmez)")
     scores = results / ("scores" if clip is None else "scores_clip")
     scores.mkdir(parents=True, exist_ok=True)
     t0 = time.time()

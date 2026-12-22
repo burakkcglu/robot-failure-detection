@@ -2,6 +2,9 @@
 
   RND             aksiyon ve son 2 gözlemle: eğitilen ağ, rastgele dondurulmuş ağın çıktısını taklit eder;
                   taklit hatası büyükse girdi tanıdık değildir (UQ_baselines/RND).
+  PCAKMeans       gözlemin PCA uzayında en yakın k-means merkezine uzaklığı (UQ_baselines/PCA_kmeans):
+                  55 bileşen, 64 küme, standardizasyon yok. Yazarların kodunda test girdisi PCA'ya
+                  ortalaması çıkarılmadan sokuluyor; burada fit'teki gibi çıkarılır.
   demo_input      yazarların logpZO'sunun girdisi: son 2 gözlem, standardizasyon yok
                   (UQ_baselines/data_loader.py, adjust_xshape). Ağ ve eğitim FlowDetector ile aynı.
 """
@@ -24,6 +27,45 @@ def recent(hist):
 def demo_input(cond):
     """(N, 274) -> (N, 1, 28, 10), sonu sıfırla doldurulur."""
     return np.pad(cond, ((0, 0), (0, 280 - cond.shape[1]))).reshape(len(cond), 1, 28, 10).astype(np.float32)
+
+
+class PCAKMeans:
+    def __init__(self, seed, n_components=55, n_clusters=64, iters=100):
+        self.seed, self.n_components, self.n_clusters, self.iters = seed, n_components, n_clusters, iters
+
+    def fit(self, x):
+        """x: (N, d). k-means++ başlangıcı ve Lloyd adımları, seed ile tekrarlanabilir."""
+        x = np.asarray(x, np.float64)
+        self.mean = x.mean(0)
+        self.components = np.linalg.svd(x - self.mean, full_matrices=False)[2][:self.n_components]
+        z = self.embed(x)
+        rng = np.random.default_rng(self.seed)
+        centers = [z[rng.integers(len(z))]]
+        for _ in range(1, min(self.n_clusters, len(z))):
+            d = ((z[:, None] - np.array(centers)[None]) ** 2).sum(-1).min(1)
+            if d.sum() == 0:                                     # bütün noktalar zaten bir merkezde
+                break
+            centers.append(z[rng.choice(len(z), p=d / d.sum())])
+        centers = np.array(centers)
+        for _ in range(self.iters):
+            label = self._dist(z, centers).argmin(1)
+            new = np.array([z[label == k].mean(0) if (label == k).any() else centers[k] for k in range(len(centers))])
+            if np.allclose(new, centers):
+                break
+            centers = new
+        self.centers = centers
+        return self
+
+    def embed(self, x):
+        return (np.asarray(x, np.float64) - self.mean) @ self.components.T
+
+    @staticmethod
+    def _dist(z, centers):
+        return np.sqrt(np.maximum((z ** 2).sum(1)[:, None] - 2 * z @ centers.T + (centers ** 2).sum(1)[None], 0))
+
+    def score(self, x):
+        """(Q, d) -> (Q, 1)"""
+        return self._dist(self.embed(x), self.centers).min(1, keepdims=True).astype(np.float32)
 
 
 def _rnd_policy():

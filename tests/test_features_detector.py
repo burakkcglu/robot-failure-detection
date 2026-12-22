@@ -132,3 +132,23 @@ def test_clip_bounds_nearly_dead_dimension():
     np.testing.assert_array_equal(FeatureBuilder("base", clip=5.0).fit(fit).transform(test), np.clip(plain, -5, 5))
     for v in ("A", "T", "S"):
         assert np.abs(FeatureBuilder(v, n_pca=20, gru=gru, clip=5.0).fit(fit).transform(test)).max() <= 5
+
+
+def test_ha_combines_history_and_actions():
+    rng = np.random.default_rng(3)
+    fit = [rollout(rng) for _ in range(4)]
+    out = {v: FeatureBuilder(v, n_pca=20).fit(fit).transform(fit[0]) for v in ("base", "A", "T", "HA")}
+    extra = lambda v: out[v].shape[2] - out["base"].shape[2]  # noqa: E731
+    assert out["HA"].shape[1] == out["A"].shape[1] == 4
+    assert abs(extra("HA") - extra("T") - extra("A")) <= 3                 # yalnız 4'e tamamlama farkı
+    np.testing.assert_array_equal(out["HA"][:, 0, :out["T"].shape[2] - 3], out["T"][:, 0, :out["T"].shape[2] - 3])
+
+
+def test_pca_kmeans_scores_far_points_higher():
+    from faildet.baselines import PCAKMeans
+    rng = np.random.default_rng(0)
+    x = np.concatenate([rng.normal(c, 0.1, size=(100, 274)) for c in (0.0, 1.0)])
+    det = PCAKMeans(0, n_components=5, n_clusters=4).fit(x)
+    near, far = det.score(x[:10]), det.score(x[:10] + 5.0)
+    assert near.shape == (10, 1) and far.min() > 10 * near.max()
+    np.testing.assert_array_equal(PCAKMeans(0, n_components=5, n_clusters=4).fit(x).score(x[:10]), near)

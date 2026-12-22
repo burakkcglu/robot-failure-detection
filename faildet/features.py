@@ -9,6 +9,7 @@ Varyantlar:
   A     son 2 gözlem + aksiyon örneği
   T     son 2 gözlem + önceki 6 gözlem (görsel kısma PCA)
   S     son 2 gözlem + 8 gözlemin GRU özeti
+  HA    T + aksiyon örneği (önerideki isteğe bağlı varyant: T ve S'den iyi olanı, aksiyonla)
 
 Bütün istatistikler (standardizasyon, PCA, GRU) yalnızca fit rollout'larından öğrenilir.
 """
@@ -20,7 +21,9 @@ OBS_DIM, HISTORY, ROW = 137, 8, 10
 # flow_unet_hybrid_image_policy.py, self.slices['square']: iki kamera ve robot durumu
 VISUAL = np.r_[0:64, 71:135]
 PROPRIO = np.r_[64:71, 135:137]
-VARIANTS = ("base", "A", "T", "S")
+VARIANTS = ("base", "A", "T", "S", "HA")
+WITH_ACTIONS = ("A", "HA")
+WITH_HISTORY = ("T", "S", "HA")
 
 
 class Standardizer:
@@ -121,12 +124,12 @@ class FeatureBuilder:
     def fit(self, rollouts):
         hist = np.concatenate([r["hist"] for r in rollouts]).astype(np.float64)
         self.recent_norm = Standardizer(self.clip).fit(hist[:, -2:].reshape(len(hist), -1))
-        if self.variant == "A":
+        if self.variant in WITH_ACTIONS:
             act = np.concatenate([r["actions"] for r in rollouts]).astype(np.float64)
             self.action_norm = Standardizer(self.clip).fit(act.reshape(-1, act.shape[-2] * act.shape[-1]))
-        elif self.variant == "T":
+        if self.variant in ("T", "HA"):
             self.pca = PCA(self.n_pca).fit(hist[:, :-2, VISUAL].reshape(len(hist), -1))
-        if self.variant in "TS":
+        if self.variant in WITH_HISTORY:
             self.context_norm = Standardizer(self.clip).fit(self._context(hist))
         return self
 
@@ -144,10 +147,10 @@ class FeatureBuilder:
             raise ValueError(f"hist şekli (Q, {HISTORY}, {OBS_DIM}) olmalı: {hist.shape}")
         q = len(hist)
         x = _rows(self.recent_norm(hist[:, -2:].reshape(q, -1)))
-        if self.variant in "TS":
+        if self.variant in WITH_HISTORY:
             x = np.concatenate([x, _rows(self.context_norm(self._context(hist)))], axis=1)
         x = x[:, None]
-        if self.variant == "A":
+        if self.variant in WITH_ACTIONS:
             act = np.asarray(rollout["actions"], np.float64)
             k = act.shape[1]
             act = self.action_norm(act.reshape(q * k, -1)).reshape(q, k, -1, ROW)

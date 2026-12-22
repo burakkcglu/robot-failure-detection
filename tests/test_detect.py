@@ -119,7 +119,9 @@ def test_demo_baseline_runs(tmp_path):
         write_split(tmp_path, c, 3, first_seed=1000 * i)
     (tmp_path / "scores").mkdir()
     np.savez(tmp_path / "scores" / "demo_cond.npz", policy_sha256="x", cond=np.zeros((8, 274), np.float32))
-    rd.run(tmp_path, ["logpzo_demo", "rnd"], seeds=(0,), epochs=1, down_dims=(16, 32), n_fit=3, n_calib=3)
+    rd.run(tmp_path, ["logpzo_demo", "rnd", "pca_kmeans"], seeds=(0,), epochs=1, down_dims=(16, 32), n_fit=3, n_calib=3)
+    with np.load(tmp_path / "scores" / "pca_kmeans" / "seed_0.npz") as z:
+        assert z["calib"].shape == (3, 12, 1) and (z["calib"] >= 0).all()
     with np.load(tmp_path / "scores" / "rnd" / "seed_0.npz") as z:
         assert z["calib"].shape == (3, 12, 4)
     with np.load(tmp_path / "scores" / "logpzo_demo" / "seed_0.npz") as z:
@@ -197,4 +199,4 @@ def test_timing_runs_every_method(policy):  # noqa: F811
         rows = tm.run(policy, obs, [rollout(rng) for _ in range(8)], "cpu", n=4, warmup=1, down_dims=(16, 32))
     assert [r["method"] for r in rows] == ["policy (izleme yok)", *ev.METHODS]
     assert all(0 < r["median_ms"] <= r["p95_ms"] and r["n"] == 4 for r in rows)
-    assert seen == [2] * 5 + [6] * 10                                    # yalnız T ve S 6 eski gözlemi kodlar
+    assert seen == [2] * 5 + [6] * 15                                    # yalnız T, S ve HA 6 eski gözlemi kodlar

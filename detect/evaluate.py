@@ -7,7 +7,7 @@ Ek duyarlılık satırları:
 
 Çıktı: results/detection/metrics.csv, differences.csv (eşli bootstrap), summary.md
 
---clip: ek analiz. base, A, T, S results/scores_clip'ten, rnd ve logpzo_demo results/scores'tan okunur;
+--clip: ek analiz. Bizim varyantlar results/scores_clip'ten, karşılaştırma yöntemleri results/scores'tan okunur;
 çıktı results/detection_clip/ altına yazılır.
 
   python detect/evaluate.py
@@ -32,9 +32,10 @@ from faildet.metrics import episode_metrics, paired_bootstrap, wilson_interval  
 ALPHAS, MAIN_ALPHA = (0.025, 0.05, 0.075, 0.10), 0.05
 N_BAND = 30
 STEPS_PER_QUERY = 8
-METHODS = ("base", "A", "T", "S", "rnd", "logpzo_demo")
+METHODS = ("base", "A", "T", "S", "HA", "rnd", "logpzo_demo", "pca_kmeans")
+BASELINES = ("rnd", "logpzo_demo", "pca_kmeans")
 CONDITIONS = ("test_id", "test_camera", "test_friction")
-PAIRS = (("A", "base"), ("T", "base"), ("S", "base"), ("S", "T"), ("base", "logpzo_demo"), ("A", "rnd"))
+PAIRS = (("A", "base"), ("T", "base"), ("S", "base"), ("S", "T"), ("base", "logpzo_demo"), ("A", "rnd"), ("HA", "T"))
 MODES = ("ana", "tek_ornek", "basarida_dur")
 
 
@@ -65,7 +66,7 @@ def load_scores(results, clip=False):
     metas = info["splits"]
     out = {}
     for method in METHODS:
-        source = results / "scores" if clip and method in ("rnd", "logpzo_demo") else root
+        source = results / "scores" if clip and method in BASELINES else root
         for path in sorted((source / method).glob("seed_*.npz")):
             with np.load(path) as z:
                 scores = {s: z[s] for s in ("calib", *CONDITIONS)}
@@ -92,6 +93,10 @@ def summarize(first, failure):
                     f"{name}_seed_min": min(rates), f"{name}_seed_max": max(rates)})
     ba = [m["balanced_accuracy"] for m in per_seed]
     row.update(ba=float(np.mean(ba)), ba_seed_min=min(ba), ba_seed_max=max(ba))
+    # Makaledeki ağırlıklı doğruluk: beta = başarılı oranı, WA = beta TPR + (1 - beta) TNR
+    n = row["n_failure"] + row["n_success"]
+    beta = row["n_success"] / n
+    row["wa"] = float(np.mean([beta * m["tpr"] + (1 - beta) * (1 - m["fpr"]) for m in per_seed])) if 0 < beta < 1 else math.nan
     hit = first[:, failure]
     row["median_alarm_step"] = float(np.median(hit[hit >= 0]) * STEPS_PER_QUERY) if (hit >= 0).any() else math.nan
     return row
@@ -135,16 +140,16 @@ def markdown(rows, diffs, configs):
         return f"{r[k]:.2f} [{r[k + '_lo']:.2f}, {r[k + '_hi']:.2f}]"
 
     def table(selected):
-        lines = ["| yöntem | TPR | FPR | BA (seed min-max) | medyan ilk alarm adımı |", "|---|---|---|---|---|"]
+        lines = ["| yöntem | TPR | FPR | BA (seed min-max) | WA | medyan ilk alarm adımı |", "|---|---|---|---|---|---|"]
         for r in selected:
             lines.append(f"| {r['method']} | {rate(r, 'tpr')} | {rate(r, 'fpr')} | {r['ba']:.2f} "
-                         f"({r['ba_seed_min']:.2f}-{r['ba_seed_max']:.2f}) | {r['median_alarm_step']:.0f} |")
+                         f"({r['ba_seed_min']:.2f}-{r['ba_seed_max']:.2f}) | {r['wa']:.2f} | {r['median_alarm_step']:.0f} |")
         return lines
     out = ["# Dedektör sonuçları", "",
            f"Kamera kayması {configs['test_camera']['shift_value']} m (adım {configs['test_camera']['shift_step']}), "
            f"sürtünme x{configs['test_friction']['shift_value']} (adım {configs['test_friction']['shift_step']}). "
            "TPR: yakalanan başarısız rollout oranı. FPR: boşa alarm verilen başarılı rollout oranı. "
-           "Köşeli parantez: Wilson %95, seed ortalaması üzerinden."]
+           "Köşeli parantez: Wilson %95, seed ortalaması üzerinden. WA: makaledeki ağırlıklı doğruluk."]
     for mode in MODES:
         for c in CONDITIONS:
             sel = [r for r in rows if r["mode"] == mode and r["condition"] == c and r["alpha"] == MAIN_ALPHA]
