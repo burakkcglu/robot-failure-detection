@@ -5,7 +5,12 @@ kalanları tek kişi etiketler. Sayfada koşul, seed ve dedektör çıktısı yo
 
 Çıktı: results/onset/etiketleme.html, results/onset/key.json
 
+İkinci set (--set2): 1. sette olmayan başarısız rollout'lardan koşul başına 15 tane, hepsi tek kişilik
+(kişi başına koşul başına 5). Uyum 1. setin ortak kayıtlarıyla ölçülür; 2. set onset ve hata türü sayısını artırır.
+Çıktı: results/onset/set2/etiketleme_2.html, results/onset/set2/key.json, etiketler results/onset/set2/labels/
+
   python onset/build.py
+  python onset/build.py --set2
 """
 import argparse
 import base64
@@ -42,6 +47,19 @@ def select(splits, labelers=LABELERS, n_shared=5, n_extra=5, seed=0):
     return [{"id": f"R{i + 1:02d}", **item} for i, item in enumerate(items)]
 
 
+def select_more(splits, exclude, labelers=LABELERS, n=15, seed=1):
+    """2. set: koşul başına n yeni başarısız rollout (exclude hariç), her biri tek kişiye; sıra karıştırılır."""
+    rng = np.random.default_rng(seed)
+    picked = []
+    for c in CONDITIONS:
+        failed = sorted(m["seed"] for m in splits[c] if not m["success"] and (c, m["seed"]) not in exclude)
+        if len(failed) < n:
+            raise SystemExit(f"HATA: {c} içinde 1. sette olmayan {len(failed)} başarısız rollout var, {n} gerekli")
+        picked += [(c, int(s), [labelers[k % len(labelers)]]) for k, s in enumerate(rng.permutation(failed)[:n])]
+    return [{"id": f"S{i + 1:02d}", "condition": c, "seed": s, "labelers": who}
+            for i, (c, s, who) in enumerate(picked[j] for j in rng.permutation(len(picked)))]
+
+
 def sprite(frames, quality=88):
     """(F, 84, 84, 3) uint8 -> bütün kareleri yan yana içeren JPEG, base64."""
     n, h, w, _ = frames.shape
@@ -55,12 +73,18 @@ def sprite(frames, quality=88):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def build(results, labelers=LABELERS, n_shared=5, n_extra=5, seed=0):
+def build(results, labelers=LABELERS, n_shared=5, n_extra=5, seed=0, second=False):
     out = results / "onset"
     meta_path = results / "scores" / "rollouts.json"
     if not meta_path.is_file():
         raise SystemExit(f"HATA: {meta_path} yok. Önce detect/run_detectors.py çalışmalı.")
-    items = select(json.loads(meta_path.read_text())["splits"], labelers, n_shared, n_extra, seed)
+    splits = json.loads(meta_path.read_text())["splits"]
+    if second:
+        first = json.loads((out / "key.json").read_text())["items"]
+        items = select_more(splits, {(i["condition"], i["seed"]) for i in first}, labelers)
+        out = out / "set2"
+    else:
+        items = select(splits, labelers, n_shared, n_extra, seed)
     set_id = hashlib.sha256(json.dumps(items).encode()).hexdigest()[:12]
     key_path = out / "key.json"
     if key_path.is_file() and json.loads(key_path.read_text())["set_id"] != set_id:
@@ -76,7 +100,7 @@ def build(results, labelers=LABELERS, n_shared=5, n_extra=5, seed=0):
     out.mkdir(parents=True, exist_ok=True)
     (out / "labels").mkdir(exist_ok=True)
     key_path.write_text(json.dumps({"set_id": set_id, "items": items}, indent=1))
-    page = out / "etiketleme.html"
+    page = out / ("etiketleme_2.html" if second else "etiketleme.html")
     page.write_text(TEMPLATE.read_text(encoding="utf-8").replace("/*DATA*/null", json.dumps(data)), encoding="utf-8")
     print(f"Yazıldı: {page} ({page.stat().st_size / 1e6:.0f} MB), {len(items)} rollout")
     return page
@@ -85,8 +109,9 @@ def build(results, labelers=LABELERS, n_shared=5, n_extra=5, seed=0):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--labelers", nargs="+", default=list(LABELERS))
+    p.add_argument("--set2", action="store_true", help="1. sette olmayan başarısız rollout'lardan ikinci set")
     args = p.parse_args()
-    build(PROJECT_DIR / "results", tuple(args.labelers))
+    build(PROJECT_DIR / "results", tuple(args.labelers), second=args.set2)
 
 
 if __name__ == "__main__":

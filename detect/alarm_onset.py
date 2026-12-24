@@ -1,6 +1,6 @@
 """Alarm, hata başlangıcından (onset) önce mi sonra mı geliyor?
 
-Etiketlenmiş başarısız rollout'larda (results/onset) her yöntemin ilk alarmı onset ile karşılaştırılır:
+Etiketlenmiş başarısız rollout'larda (results/onset, varsa 2. set de) her yöntemin ilk alarmı onset ile karşılaştırılır:
   onset'e kadar   ilk alarm onset adımında ya da daha önce
   sonra           ilk alarm onset'ten sonra
   kaçan           hiç alarm yok
@@ -13,7 +13,6 @@ ilgisiz olabilir; bu tablo aynı koşuldaki boşa alarm oranıyla (evaluate.py, 
   python detect/alarm_onset.py
 """
 import argparse
-import json
 import math
 import pathlib
 import sys
@@ -26,7 +25,7 @@ if str(PROJECT_DIR) not in sys.path:
 
 from detect.evaluate import CONDITIONS, MAIN_ALPHA, N_BAND, STEPS_PER_QUERY, alarms, load_scores, write_csv  # noqa: E402
 from faildet.metrics import wilson_interval  # noqa: E402
-from onset.agreement import analyze, load_labels  # noqa: E402
+from onset.agreement import load_onsets  # noqa: E402
 
 
 def compare(alarm_query, onset):
@@ -45,15 +44,17 @@ def compare(alarm_query, onset):
 
 
 def run(results, alpha=MAIN_ALPHA, n_band=N_BAND, clip=False):
-    key = json.loads((results / "onset" / "key.json").read_text())
-    onsets, _ = analyze(key, load_labels(results / "onset" / "labels", key["set_id"]))
+    onsets, _ = load_onsets(results / "onset")
     scores, metas, _ = load_scores(results, clip)
     index = {c: {m["seed"]: i for i, m in enumerate(metas[c])} for c in CONDITIONS}
     for r in onsets:
         if metas[r["condition"]][index[r["condition"]][r["seed"]]]["success"]:
             raise SystemExit(f"HATA: {r['id']} başarılı bir rollout'a denk geliyor; key.json başka bir toplamaya ait")
     groups = {"hepsi": onsets, "ortak": [r for r in onsets if r["n_labelers"] > 1],
-              **{c: [r for r in onsets if r["condition"] == c] for c in CONDITIONS}}
+              **{c: [r for r in onsets if r["condition"] == c] for c in CONDITIONS},
+              **{f"tür {t}": [r for r in onsets if r["type"] == t] for t in sorted({r["type"] for r in onsets})}}
+    if any(r["set"] == 2 for r in onsets):
+        groups["1. set"] = [r for r in onsets if r["set"] == 1]
     rows = []
     for method, by_seed in scores.items():
         first = [alarms(by_seed[s], metas, alpha, n_band=n_band) for s in sorted(by_seed)]

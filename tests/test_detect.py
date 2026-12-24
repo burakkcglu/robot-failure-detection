@@ -180,6 +180,7 @@ def test_alarm_onset_matches_rollouts_by_seed(tmp_path):
     rows = {r["group"]: r for r in ao.run(tmp_path)}
     assert rows["hepsi"]["n"] == rows["ortak"]["n"] == 6 and rows["test_id"]["n"] == 2
     assert rows["hepsi"]["by_onset"] == rows["hepsi"]["missed"] == 0.5 and rows["hepsi"]["diff_median"] == -20
+    assert rows["tür kayma"]["n"] == 6 and "1. set" not in rows
     items[0]["seed"] = 1                                                 # başarılı rollout'a etiket olamaz
     (tmp_path / "onset" / "key.json").write_text(json.dumps({"set_id": "k", "items": items}))
     with pytest.raises(SystemExit):
