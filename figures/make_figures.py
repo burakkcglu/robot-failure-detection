@@ -1,6 +1,6 @@
 """Rapor ve sunum için grafikler ve tablolar. GPU gerekmez; yalnız results/ okunur.
 
-Girdi: results/scores, scores_clip, onset/{key.json, labels/, etiketleme.html}, detection/timing.csv
+Girdi: results/scores, scores_clip, onset/{key.json, labels/, etiketleme.html, set2/}, detection/timing.csv
 Çıktı: results/figures/*.pdf, *.png ve tables.md
 
 "main" ana analizdir; "clipped" test sonuçları görüldükten sonra yapılan ek analizdir (girdiler ±5 ile sınırlı).
@@ -29,11 +29,14 @@ from detect import evaluate as ev  # noqa: E402
 from detect.alarm_onset import compare  # noqa: E402
 from faildet.calibration import fit_band  # noqa: E402
 from faildet.metrics import paired_bootstrap  # noqa: E402
-from onset.agreement import analyze, load_labels  # noqa: E402
+from onset.agreement import load_onsets  # noqa: E402
 
 NAME = {"base": "logpZO", "A": "logpZO-A", "T": "logpZO-T", "S": "logpZO-S", "HA": "logpZO-HA", "rnd": "RND",
         "logpzo_demo": "logpZO (demo-trained)", "pca_kmeans": "PCA-kmeans"}
 COND = {"test_id": "Nominal", "test_camera": "Camera shift", "test_friction": "Friction shift"}
+TYPE = {"kacirma": "Missed grasp", "kayma": "Slip", "takilma": "Snag", "duraklama": "Stall or drift", "diger": "Other",
+        "karisik": "No majority"}
+GROUP = {"all": "All", **COND, **{f"type:{k}": f"Type: {v}" for k, v in TYPE.items()}}
 ALPHA, SPQ = ev.MAIN_ALPHA, ev.STEPS_PER_QUERY
 INK, MUTED, GRID, SOFT = "#191919", "#666666", "#e4e4e4", "#a8a8a8"
 COLOR = {"T": "#257de0", "base": "#f47230", "rnd": "#00b894"}
@@ -179,11 +182,32 @@ def onset_outcomes(rows):
                 va="center", fontsize=8.5)
     ax.text(1.03, -0.75, "Alarm − onset, steps\nmedian [quartiles]", va="bottom", fontsize=8, color=MUTED)
     ax.set(xlim=(0, 1), xticks=[0, 0.25, 0.5, 0.75, 1], xticklabels=["0", "25%", "50%", "75%", "100%"],
-           xlabel="Share of 30 labelled failed rollouts (mean of 3 seeds)")
+           xlabel=f"Share of {rows[methods[0]]['n']} labelled failed rollouts (mean of 3 seeds)")
     ax.set_yticks(range(len(methods)), [NAME[m] for m in methods], color=INK)
     ax.invert_yaxis()
     ax.spines["left"].set_visible(False)
     bottom_legend(fig, [plt.Rectangle((0, 0), 1, 1, color=c, label=t) for _, t, c, _ in parts], 3)
+    return fig
+
+
+def by_type(rows):
+    """Hata türü başına alarm verilen etiketli başarısız rollout oranı (alarm onset'ten önce ya da sonra)."""
+    types = [k for k in TYPE if f"type:{k}" in rows]
+    show = (("base", COLOR["base"], False), ("T", COLOR["T"], False), ("HA", COLOR["T"], True), ("rnd", COLOR["rnd"], False))
+    show = [s for s in show if s[0] in rows["all"]]
+    fig, ax = plt.subplots(figsize=(6.4, 1.0 + 0.42 * len(types)), layout="constrained")
+    for y, k in enumerate(types):
+        per = rows[f"type:{k}"]
+        for j, (m, color, hollow) in enumerate(show):
+            ax.plot(1 - per[m]["missed"], y + (j - (len(show) - 1) / 2) * 0.14, marker="o", ms=7, ls="",
+                    mfc="white" if hollow else color, mec=color, mew=1.5, zorder=3)
+    ax.set_yticks(range(len(types)), [f"{TYPE[k]} (n = {rows[f'type:{k}'][show[0][0]]['n']})" for k in types], color=INK)
+    ax.invert_yaxis()
+    ax.set(xlim=(0, 1.02), xticks=[0, 0.25, 0.5, 0.75, 1], xticklabels=["0", "25%", "50%", "75%", "100%"],
+           xlabel="Labelled failed rollouts with an alarm (mean of 3 seeds); types follow the labelers' majority")
+    ax.grid(axis="x", color=GRID, lw=0.8)
+    ax.spines["left"].set_visible(False)
+    bottom_legend(fig, [dot(c, NAME[m], h) for m, c, h in show], len(show))
     return fig
 
 
@@ -208,12 +232,12 @@ def timing(rows):
 
 def example(scores, onsets, page):
     """Örnek elle seçilmez: logpZO-T'nin (seed 0) alarm verdiği etiketli, sürtünme kaymalı rollout'lar
-    arasında alarm gecikmesi ortancaya en yakın olan."""
+    arasında alarm gecikmesi ortancaya en yakın olan. Kareler 1. setin sayfasından okunduğu için yalnız 1. set."""
     cand = []
     first = ev.alarms(scores["T"][0], META, ALPHA)["test_friction"]
     index = {m["seed"]: i for i, m in enumerate(META["test_friction"])}
     for r in onsets:
-        if r["condition"] == "test_friction" and first[index[r["seed"]]] >= 0:
+        if r["set"] == 1 and r["condition"] == "test_friction" and first[index[r["seed"]]] >= 0:
             cand.append((first[index[r["seed"]]] * SPQ - r["onset_step"], r["id"], index[r["seed"]], r))
     med = np.median([c[0] for c in cand])
     delay, rid, i, r = min(cand, key=lambda c: (abs(c[0] - med), c[1]))
@@ -252,7 +276,7 @@ def example(scores, onsets, page):
     return fig
 
 
-def tables(results, runs, stats, onset_rows, timing_rows):
+def tables(results, runs, stats, onsets, onset_rows, timing_rows):
     def md(head, body):
         return ["| " + " | ".join(head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(b) + " |" for b in body), ""]
 
@@ -277,7 +301,13 @@ def tables(results, runs, stats, onset_rows, timing_rows):
                   [[f"{NAME[a]} − {NAME[b]}", COND[c]] + [f"{d['diff']:+.2f} [{d['lo']:+.2f}, {d['hi']:+.2f}]" for d in
                    (by[a, b, c, m] for m in ("tpr", "fpr", "balanced_accuracy"))] for a, b in ev.PAIRS for c in COND
                    if (a, b, c, "tpr") in by])
-    out += ["## Onset label agreement", "",
+    out += ["## Onset labels", "",
+            f"- Labelled failed rollouts: {len(onsets)} (first set {sum(r['set'] == 1 for r in onsets)}, "
+            f"second set {sum(r['set'] == 2 for r in onsets)}); agreement is measured on the first set's shared rollouts",
+            "- Failure type (labelers' majority) by condition: " + "; ".join(
+                f"{COND[c]}: " + ", ".join(f"{TYPE[k]} {n}" for k, n in sorted(
+                    ((k, sum(r['condition'] == c and r['type'] == k for r in onsets)) for k in TYPE), key=lambda x: -x[1]) if n)
+                for c in COND),
             f"- Shared rollouts: {stats['n_shared']}, labelers: {stats['labelers']}",
             f"- Median absolute pairwise difference: {stats['median_abs_diff_steps']:.0f} steps",
             f"- All labels within two policy queries: {stats['within_2_queries']:.2f}",
@@ -286,7 +316,7 @@ def tables(results, runs, stats, onset_rows, timing_rows):
     for title, rows in onset_rows.items():
         out += [f"## Alarm relative to onset, {title}", ""]
         out += md(["Method", "Group", "n", "By onset", "After", "Missed", "Alarm − onset, steps: median [quartiles]"],
-                  [[NAME[m], COND.get(g, "All"), str(r["n"]), rate(r, "by_onset"), f"{r['after']:.2f}", f"{r['missed']:.2f}",
+                  [[NAME[m], GROUP[g], str(r["n"]), rate(r, "by_onset"), f"{r['after']:.2f}", f"{r['missed']:.2f}",
                     f"{r['diff_median']:+.0f} [{r['diff_q1']:+.0f}, {r['diff_q3']:+.0f}]"]
                    for g, per in rows.items() for m, r in per.items()])
     out += ["## Monitor time per policy query (Tesla T4, decision interval 400 ms)", ""]
@@ -300,7 +330,8 @@ def tables(results, runs, stats, onset_rows, timing_rows):
 def onset_table(scores, onsets):
     index = {c: {m["seed"]: i for i, m in enumerate(META[c])} for c in COND}
     first = {m: [ev.alarms(v[s], META, ALPHA) for s in sorted(v)] for m, v in scores.items()}
-    groups = {"all": onsets, **{c: [r for r in onsets if r["condition"] == c] for c in COND}}
+    groups = {"all": onsets, **{c: [r for r in onsets if r["condition"] == c] for c in COND},
+              **{f"type:{k}": [r for r in onsets if r["type"] == k] for k in TYPE if any(r["type"] == k for r in onsets)}}
     return {g: {m: compare([[f[r["condition"]][index[r["condition"]][r["seed"]]] for r in rs] for f in fs],
                            [r["onset_step"] for r in rs]) for m, fs in first.items()} for g, rs in groups.items()}
 
@@ -314,8 +345,7 @@ def main():
     clip_scores, _, _ = ev.load_scores(results, clip=True)
     main_rows, main_diffs, _ = ev.evaluate(results)
     clip_rows, clip_diffs, _ = ev.evaluate(results, clip=True)
-    key = json.loads((results / "onset" / "key.json").read_text())
-    onsets, stats = analyze(key, load_labels(results / "onset" / "labels", key["set_id"]))
+    onsets, stats = load_onsets(results / "onset")
     onset_rows = {"main analysis": onset_table(main_scores, onsets), "clipped inputs (post hoc)": onset_table(clip_scores, onsets)}
     timing_rows = list(csv.DictReader(open(results / "detection" / "timing.csv", encoding="utf-8")))
 
@@ -333,13 +363,14 @@ def main():
         "7_alarm_vs_onset_clipped": onset_outcomes(onset_rows["clipped inputs (post hoc)"]["all"]),
         "8_monitor_time": timing(timing_rows),
         "9_example_rollout": example(clip_scores, onsets, results / "onset" / "etiketleme.html"),
+        "10_alarm_by_failure_type_clipped": by_type(onset_rows["clipped inputs (post hoc)"]),
     }
     for name, fig in figures.items():
         fig.savefig(out / f"{name}.pdf")
         fig.savefig(out / f"{name}.png", dpi=220)
         plt.close(fig)
     text = tables(results, (("Main analysis", main_rows, main_diffs), ("Clipped inputs (post hoc)", clip_rows, clip_diffs)),
-                  stats, onset_rows, timing_rows)
+                  stats, onsets, onset_rows, timing_rows)
     (out / "tables.md").write_text(text, encoding="utf-8")
     # Başarı anında kesilince T'nin base'e üstünlüğü sürüyor mu?
     for c in COND:
